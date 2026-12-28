@@ -107,8 +107,8 @@ const simpan = { // penyimpanan browser bisa dimatikan pengguna, jadi selalu dij
   get(k){ try { return localStorage.getItem(KUNCI + k); } catch (e) { return null; } },
   set(k, v){ try { v === null ? localStorage.removeItem(KUNCI + k) : localStorage.setItem(KUNCI + k, v); } catch (e) {} }
 };
-/* Identitas barang = bal + nomor urut. BT001-PCPEN-M-017 dan BT001-017 adalah barang yang sama, jadi label lama tetap berlaku walau ukuran diubah. */
-const inti = k => { const m = /^([A-Z0-9]*\d{3,})-(?:.*-)?(\d{3,})$/.exec(String(k).trim().toUpperCase()); return m ? m[1] + '-' + m[2] : String(k); };
+/* Identitas barang = bal + nomor urut. 28126A-PCPEN-M-017 dan 28126A-017 adalah barang yang sama, jadi label lama tetap berlaku walau ukuran diubah. */
+const inti = k => { const m = /^([A-Z0-9]*\d{3,}[A-Z]{0,2})-(?:.*-)?(\d{3,})$/.exec(String(k).trim().toUpperCase()); return m ? m[1] + '-' + m[2] : String(k); };
 const idAcak = () => Date.now().toString(36) + Array.from(crypto.getRandomValues(new Uint32Array(3)), x => x.toString(36)).join('');
 let token = simpan.get('token'), app = null, tab = '', giliran = 0;
 
@@ -350,7 +350,7 @@ function panelScan(el, onKode) {
     ${API_URL ? '<button class="utama mulai" hidden>Nyalakan kamera</button>' : ''}
     <label class="tombol ${API_URL ? '' : 'utama'} scan"${API_URL ? ' style="min-height:50px;font-size:16px"' : ''}>${API_URL ? 'Foto QR' : 'Scan QR'}<input type="file" accept="image/*" capture="environment"></label>
     <button class="ketik">Ketik kode</button>
-    <form hidden class="dua"><input aria-label="Kode barang" placeholder="Contoh: 1-17" autocapitalize="characters" autocomplete="off"><button class="utama">Cari</button></form></div>
+    <form hidden class="dua"><input aria-label="Kode barang" placeholder="Contoh: 28126A-17" autocapitalize="characters" autocomplete="off"><button class="utama">Cari</button></form></div>
     <p class="redup" style="margin-top:12px">${API_URL ? 'Arahkan kamera ke QR. Kode terbaca sendiri, tanpa memotret.' : 'Kamera HP akan terbuka. Foto QR di label dari dekat, lalu tekan OK atau centang.'}</p>`;
   const pesan = $('.pesan', el), g = giliran, tbl = $('.scan', el);
   let jalan = false;
@@ -454,46 +454,42 @@ function hasilMasuk(b, baru) {
 }
 
 /* ---------- LABEL ---------- */
-// l,t = ukuran label (mm); hal = ukuran kertas; kolom x baris label per halaman. Printer thermal umum = 8 titik/mm.
-const UKURAN = {
-  '50x30': { nama: 'Label 50 × 30 mm', l: 50, t: 30, hal: [50, 30], kolom: 1, baris: 1 },
-  '40x30': { nama: 'Label 40 × 30 mm', l: 40, t: 30, hal: [40, 30], kolom: 1, baris: 1 },
-  '58': { nama: 'Gulungan 58 mm', l: 48, t: 32, hal: [58, 32], kolom: 1, baris: 1 },
-  'a6': { nama: 'Kertas resi 100 × 150 mm (isi 10)', l: 50, t: 30, hal: [100, 150], kolom: 2, baris: 5 }
-};
-function gambarLabel(x, b, u, ox, oy) {
-  // Kode lengkap (bal, jenis, ukuran, nomor) dicetak selebar label di bawah; QR cukup berisi identitas supaya kotaknya besar dan mudah discan.
-  const W = u.l * 8, H = u.t * 8 - 38, q = qrcode(0, 'M');
-  q.addData(inti(b.kode), 'Alphanumeric'); q.make();
-  const n = q.getModuleCount(), m = Math.floor(Math.min(H - 10, W * .56) / (n + 4)), s = m * n, qx = ox + m * 4, qy = oy + Math.max(m * 2, Math.floor((H - s) / 2));
+// Stiker 50 x 30 mm. Printer thermal 203 DPI = 8 titik/mm.
+const LABEL = { l: 50, t: 30 };
+/** Pita hitam (nama toko + ukuran), QR + jenis + corak, lalu nomor barang. QR berisi identitas singkat supaya kotaknya besar. */
+function gambarLabel(x, b) {
+  const W = LABEL.l * 8, H = LABEL.t * 8, huruf = (px, tebal) => x.font = `${tebal ? 'bold ' : ''}${px}px Arial, sans-serif`;
+  const muat = (t, px, min, lebar, tebal) => { huruf(px, tebal); while (px > min && x.measureText(t).width > lebar) huruf(--px, tebal); return px; };
+  x.textBaseline = 'middle'; x.fillStyle = '#000'; x.fillRect(0, 0, W, 40);
+  x.fillStyle = '#fff'; x.textAlign = 'right'; muat(b.ukuran, 32, 18, 150, true); x.fillText(b.ukuran, W - 16, 21.5, 150);
+  const sisa = W - 48 - Math.min(150, x.measureText(b.ukuran).width);
+  x.textAlign = 'left'; muat(app.toko, 26, 14, sisa, true); x.fillText(app.toko, 16, 21.5, sisa);
   x.fillStyle = '#000';
-  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (q.isDark(r, c)) x.fillRect(qx + c * m, qy + r * m, m, m);
-  x.textBaseline = 'top';
-  let px = 34; do x.font = `bold ${px}px Arial, sans-serif`; while (x.measureText(b.kode).width > W - 20 && --px > 16);
-  x.textAlign = 'center'; x.fillText(b.kode, ox + W / 2, oy + u.t * 8 - 38 + (34 - px) / 2, W - 16); x.textAlign = 'left';
-  const tx = qx + s + m * 3, tw = ox + W - tx - 8; let y = oy + 14;
-  const tulis = (t, px, tebal, maks) => {
-    if (!t) return;
-    x.font = `${tebal} ${px}px Arial, sans-serif`;
-    const baris = []; let kini = '';
-    String(t).split(/\s+/).forEach(k => { const c = kini ? kini + ' ' + k : k; if (kini && x.measureText(c).width > tw) { baris.push(kini); kini = k; } else kini = c; });
-    baris.push(kini);
-    baris.slice(0, maks).forEach(l => { if (y + px > oy + H - 4) return; x.fillText(l, tx, y, tw); y += px * 1.15; }); y += 5;
+  const q = qrcode(0, 'M'); q.addData(inti(b.kode), 'Alphanumeric'); q.make();
+  const n = q.getModuleCount(), m = Math.floor(130 / n);
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (q.isDark(r, c)) x.fillRect(22 + c * m, 61 + r * m, m, m);
+  // Jenis dan corak rata tengah terhadap QR; hurufnya mengecil kalau teksnya panjang.
+  const kiri = 168, lebar = W - kiri - 8, tinggi = 140;
+  const pecah = (t, px, tebal) => {
+    huruf(px, tebal); const out = []; let kini = '';
+    String(t || '').split(/\s+/).filter(Boolean).forEach(k => { const c = kini ? kini + ' ' + k : k; if (kini && x.measureText(c).width > lebar) { out.push(kini); kini = k; } else kini = c; });
+    if (kini) out.push(kini); return out;
   };
-  tulis(b.ukuran, 44, 'bold', 1); tulis(b.jenis, 23, 'bold', 3); tulis(b.warna, 20, 'normal', 2);
+  let pj = 29, pc = 25, J, C, tot;
+  do { J = pecah(b.jenis, pj, true); C = pecah(b.warna, pc, false); tot = J.length * pj * 1.12 + (C.length ? 8 + C.length * pc * 1.14 : 0); } while (tot > tinggi && --pj && --pc > 13);
+  let y = 124 - Math.min(tot, tinggi) / 2;
+  huruf(pj, true); J.forEach(t => { x.fillText(t, kiri, y + pj * .56, lebar); y += pj * 1.12; });
+  y += 8; huruf(pc, false); C.forEach(t => { if (y + pc < 200) x.fillText(t, kiri, y + pc * .57, lebar); y += pc * 1.14; });
+  x.textAlign = 'center'; muat(b.kode, 32, 18, W - 24, true); x.fillText(b.kode, W / 2, H - 21, W - 16); x.textAlign = 'left';
 }
-/** Satu canvas per halaman. skala 3 untuk cetak browser, 1 = titik asli printer untuk file gambar. */
-function halamanLabel(barang, u, skala) {
-  const per = u.kolom * u.baris, out = [];
-  for (let i = 0; i < barang.length; i += per) {
+/** Satu canvas per label. skala 3 untuk cetak browser, 1 = titik asli printer untuk file gambar. */
+function halamanLabel(barang, skala) {
+  return barang.map(b => {
     const c = document.createElement('canvas'), x = c.getContext('2d');
-    c.width = u.hal[0] * 8 * skala; c.height = u.hal[1] * 8 * skala; x.scale(skala, skala);
-    x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
-    const kiri = (u.hal[0] - u.l * u.kolom) * 4;
-    barang.slice(i, i + per).forEach((b, j) => gambarLabel(x, b, u, kiri + (j % u.kolom) * u.l * 8, Math.floor(j / u.kolom) * u.t * 8));
-    out.push(c);
-  }
-  return out;
+    c.width = LABEL.l * 8 * skala; c.height = LABEL.t * 8 * skala; x.scale(skala, skala);
+    x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); gambarLabel(x, b);
+    return c;
+  });
 }
 async function panelCetak(el, barang, selesai) {
   if (!qrcode) {
@@ -501,13 +497,9 @@ async function panelCetak(el, barang, selesai) {
     try { await pustaka(); } catch (e) { if (el.isConnected) info(el, e.message); return; }
     if (!el.isConnected) return;
   }
-  let uk = simpan.get('label'); if (!UKURAN[uk]) uk = '50x30';
-  el.innerHTML = `<div id="label"></div><label for="uk" style="margin-top:4px">Kertas label</label>
-    <select id="uk">${Object.entries(UKURAN).map(([k, v]) => `<option value="${k}" ${k === uk ? 'selected' : ''}>${v.nama}</option>`).join('')}</select>
+  el.innerHTML = `<div id="label"></div><p class="redup" style="margin:0">Stiker 50 × 30 mm</p>
     <div class="jarak" style="margin-top:12px"><button class="utama" id="cet">Cetak ${barang.length} label</button><button id="png">Simpan gambar untuk aplikasi printer</button></div><div id="kc" style="margin-top:12px"></div>`;
-  const contoh = () => $('#label', el).replaceChildren(...halamanLabel(barang.slice(0, UKURAN[uk].kolom > 1 ? 10 : 6), UKURAN[uk], 1));
-  contoh();
-  $('#uk', el).onchange = e => { uk = e.target.value; simpan.set('label', uk); contoh(); };
+  $('#label', el).replaceChildren(...halamanLabel(barang.slice(0, 6), 1));
   const tanya = () => {
     const d = $('#dlg');
     d.innerHTML = `<h2>Label keluar dengan benar?</h2><p>Kalau ada yang gagal, pilih "Belum" dan label tetap ada di antrean.</p><div class="dua"><button id="blm">Belum</button><button class="utama" id="sdh">Sudah</button></div>`;
@@ -522,19 +514,19 @@ async function panelCetak(el, barang, selesai) {
   $('#cet', el).onclick = () => {
     const w = window.open('', '_blank');
     if (!w) return info($('#kc', el), 'Browser memblokir jendela cetak. Izinkan pop-up untuk halaman ini, lalu coba lagi.');
-    const u = UKURAN[uk], [l, t] = u.hal;
-    w.document.write(`<!DOCTYPE html><html><head><title>Label ${esc(barang[0].kode)}</title><style>@page{size:${l}mm ${t}mm;margin:0}body{margin:0}img{display:block;width:${l}mm;height:${t}mm;break-after:page;break-inside:avoid}img:last-child{break-after:auto}</style></head><body>${halamanLabel(barang, u, 3).map(c => `<img src="${c.toDataURL()}">`).join('')}</body></html>`);
+    const { l, t } = LABEL;
+    w.document.write(`<!DOCTYPE html><html><head><title>Label ${esc(barang[0].kode)}</title><style>@page{size:${l}mm ${t}mm;margin:0}body{margin:0}img{display:block;width:${l}mm;height:${t}mm;break-after:page;break-inside:avoid}img:last-child{break-after:auto}</style></head><body>${halamanLabel(barang, 3).map(c => `<img src="${c.toDataURL()}">`).join('')}</body></html>`);
     w.document.close();
     Promise.all([...w.document.images].map(i => i.decode().catch(() => {}))).then(() => { w.focus(); w.print(); });
     tanya();
   };
   $('#png', el).onclick = async () => {
     // Label satuan disambung memanjang (maks. 30 per file) supaya sekali kirim ke aplikasi printer.
-    const u = UKURAN[uk], hal = halamanLabel(barang, u, 1), c = [];
-    if (u.kolom === 1) for (let i = 0; i < hal.length; i += 30) {
+    const hal = halamanLabel(barang, 1), c = [];
+    for (let i = 0; i < hal.length; i += 30) {
       const p = hal.slice(i, i + 30), g = document.createElement('canvas'), h = p[0].height; g.width = p[0].width; g.height = h * p.length;
       p.forEach((q, j) => g.getContext('2d').drawImage(q, 0, j * h)); c.push(g);
-    } else c.push(...hal);
+    }
     const files = await Promise.all(c.map((g, i) => new Promise(r => g.toBlob(b => r(new File([b], `label-${barang[0].kode}-${i + 1}.png`, { type: 'image/png' }))))));
     let dibagi = false;
     try { if (navigator.canShare && navigator.canShare({ files })) { await navigator.share({ files }); dibagi = true; } } catch (e) { if (e.name === 'AbortError') return; }
