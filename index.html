@@ -461,6 +461,7 @@ const PRINTER = {
 };
 /* Printer struk tidak punya sensor celah stiker, jadi jarak dari label ke label (titik, 8 = 1 mm) harus tepat. */
 let jarakStiker = Math.min(320, Math.max(240, Number(simpan.get('jarakStiker')) || 260));
+let kosongAkhir = simpan.get('kosongAkhir') === '1'; // keluarkan satu stiker kosong setelah mencetak
 let jenisPrinter = PRINTER[simpan.get('printer')] ? simpan.get('printer') : 'xp';
 /** Pita hitam (nama toko + ukuran), QR + jenis + corak, lalu nomor barang. QR berisi identitas singkat supaya kotaknya besar. */
 function gambarLabel(x, b, W, g = 0) { // g: seluruh isi dirapatkan g titik, supaya aman kalau posisi sedikit bergeser
@@ -521,7 +522,7 @@ function perintahTes() {
     for (let k = 0; k < W * H; k++) if (d[k * 4] < 128) bit[k >> 3] |= 128 >> (k & 7);
     out.push(...raster(bit, B), ...raster(new Uint8Array(B * (jarakStiker - H)), B));
   }
-  out.push(...raster(new Uint8Array(B * jarakStiker), B));
+  if (kosongAkhir) out.push(...raster(new Uint8Array(B * jarakStiker), B));
   return out;
 }
 function perintahLabel(barang) {
@@ -535,7 +536,7 @@ function perintahLabel(barang) {
   if (P.bahasa === 'escpos') {
     const kosong = n => new Uint8Array(B * n), out = [ESC_MULAI];
     gambar.forEach(bit => out.push(...raster(bit, B), ...raster(kosong(jarakStiker - H), B)));
-    out.push(...raster(kosong(jarakStiker), B)); // maju satu label kosong: bisa disobek, dan cetakan berikutnya tetap pas
+    if (kosongAkhir) out.push(...raster(kosong(jarakStiker), B)); // satu label penuh, jadi cetakan berikutnya tetap pas
     return out;
   }
   const out = [teks(`SIZE ${P.l} mm,${P.t} mm\r\nGAP 2 mm,0 mm\r\nDIRECTION 1\r\nREFERENCE 0,0\r\n`)];
@@ -598,7 +599,8 @@ async function panelCetak(el, barang, selesai) {
       <p>2. Cetak tes. Kotak 1 sampai 5 harus sama posisinya.</p><button id="tes">Cetak tes 5 stiker</button>
       <p>3. Kalau posisinya berubah dari kotak 1 ke 5, tekan yang sesuai, lalu tes lagi.</p>
       <div class="dua"><button id="turun">Makin turun</button><button id="naik">Makin naik</button></div>
-      <p class="redup">Jarak label sekarang: <b id="jrk"></b></p></div></details>` : ''}`;
+      <p class="redup">Jarak label sekarang: <b id="jrk"></b></p>
+      <label class="baris" style="margin:0;padding:8px 0;font-weight:600"><span>Keluarkan 1 stiker kosong di akhir<small>Nyalakan kalau label terakhir susah diambil</small></span><input type="checkbox" id="ksg" ${kosongAkhir ? 'checked' : ''}></label></div></details>` : ''}`;
   const contoh = () => { $('#label', el).replaceChildren(...halamanLabel(barang.slice(0, 6), 1)); $('#krt', el).textContent = 'Kertas: ' + PRINTER[jenisPrinter].kertas; if ($('#atur', el)) { $('#atur', el).hidden = PRINTER[jenisPrinter].bahasa !== 'escpos'; $('#jrk', el).textContent = (jarakStiker / 8).toLocaleString('id-ID') + ' mm'; } };
   contoh();
   $('#pr', el).onchange = e => { jenisPrinter = e.target.value; simpan.set('printer', jenisPrinter); info($('#kc', el), ''); contoh(); };
@@ -627,6 +629,7 @@ async function panelCetak(el, barang, selesai) {
     $('#tes', el).onclick = e => cetakBt(e.target, kirimBt, perintahTes);
     // Kotak makin turun berarti kertas maju terlalu jauh, jadi jaraknya dikurangi; makin naik sebaliknya.
     const ubah = n => { jarakStiker = Math.min(320, Math.max(240, jarakStiker + n)); simpan.set('jarakStiker', jarakStiker); contoh(); };
+    $('#ksg', el).onchange = e => { kosongAkhir = e.target.checked; simpan.set('kosongAkhir', kosongAkhir ? '1' : '0'); };
     $('#turun', el).onclick = () => ubah(-2); $('#naik', el).onclick = () => ubah(2);
   }
   if ($('#gt', el)) $('#gt', el).onclick = e => cetakBt(e.target, p => cetakSerial(p, true));
