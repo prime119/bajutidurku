@@ -454,20 +454,26 @@ function hasilMasuk(b, baru) {
 }
 
 /* ---------- LABEL ---------- */
-// Stiker 50 x 30 mm. Printer thermal 203 DPI = 8 titik/mm.
-const LABEL = { l: 50, t: 30 };
+// Printer thermal 203 DPI = 8 titik/mm. l,t = area cetak satu label (mm); hal = ukuran kertas (mm).
+const PRINTER = {
+  xp: { nama: 'Xprinter XP-D4601B', kertas: 'Stiker 50 × 30 mm', l: 50, t: 30, hal: [50, 30], bahasa: 'tspl' },
+  bp: { nama: 'Blueprint BP-ECO58D', kertas: 'Stiker gulungan 58 mm, tinggi label 30 mm', l: 48, t: 30, hal: [58, 32.5], bahasa: 'escpos', aman: true }
+};
+/* Printer struk tidak punya sensor celah stiker, jadi jarak dari label ke label (titik, 8 = 1 mm) harus tepat. */
+let jarakStiker = Math.min(320, Math.max(240, Number(simpan.get('jarakStiker')) || 260));
+let jenisPrinter = PRINTER[simpan.get('printer')] ? simpan.get('printer') : 'xp';
 /** Pita hitam (nama toko + ukuran), QR + jenis + corak, lalu nomor barang. QR berisi identitas singkat supaya kotaknya besar. */
-function gambarLabel(x, b) {
-  const W = LABEL.l * 8, H = LABEL.t * 8, huruf = (px, tebal) => x.font = `${tebal ? 'bold ' : ''}${px}px Arial, sans-serif`;
+function gambarLabel(x, b, W, g = 0) { // g: seluruh isi dirapatkan g titik, supaya aman kalau posisi sedikit bergeser
+  const H = 240 - g, huruf = (px, tebal) => x.font = `${tebal ? 'bold ' : ''}${px}px Arial, sans-serif`;
   const muat = (t, px, min, lebar, tebal) => { huruf(px, tebal); while (px > min && x.measureText(t).width > lebar) huruf(--px, tebal); return px; };
-  x.textBaseline = 'middle'; x.fillStyle = '#000'; x.fillRect(0, 0, W, 40);
-  x.fillStyle = '#fff'; x.textAlign = 'right'; muat(b.ukuran, 32, 18, 150, true); x.fillText(b.ukuran, W - 16, 21.5, 150);
+  x.textBaseline = 'middle'; x.fillStyle = '#000'; x.fillRect(0, 0, W, 40 - g / 2);
+  x.fillStyle = '#fff'; x.textAlign = 'right'; muat(b.ukuran, 32 - g / 4, 18, 150, true); x.fillText(b.ukuran, W - 16, 21.5 - g / 4, 150);
   const sisa = W - 48 - Math.min(150, x.measureText(b.ukuran).width);
-  x.textAlign = 'left'; muat(app.toko, 26, 14, sisa, true); x.fillText(app.toko, 16, 21.5, sisa);
+  x.textAlign = 'left'; muat(app.toko, 26, 14, sisa, true); x.fillText(app.toko, 16, 21.5 - g / 4, sisa);
   x.fillStyle = '#000';
   const q = qrcode(0, 'M'); q.addData(inti(b.kode), 'Alphanumeric'); q.make();
   const n = q.getModuleCount(), m = Math.floor(130 / n);
-  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (q.isDark(r, c)) x.fillRect(22 + c * m, 61 + r * m, m, m);
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (q.isDark(r, c)) x.fillRect(22 + c * m, 61 - g + r * m, m, m);
   // Jenis dan corak rata tengah terhadap QR; hurufnya mengecil kalau teksnya panjang.
   const kiri = 168, lebar = W - kiri - 8, tinggi = 140;
   const pecah = (t, px, tebal) => {
@@ -477,19 +483,103 @@ function gambarLabel(x, b) {
   };
   let pj = 29, pc = 25, J, C, tot;
   do { J = pecah(b.jenis, pj, true); C = pecah(b.warna, pc, false); tot = J.length * pj * 1.12 + (C.length ? 8 + C.length * pc * 1.14 : 0); } while (tot > tinggi && --pj && --pc > 13);
-  let y = 124 - Math.min(tot, tinggi) / 2;
+  let y = 124 - g - Math.min(tot, tinggi) / 2;
   huruf(pj, true); J.forEach(t => { x.fillText(t, kiri, y + pj * .56, lebar); y += pj * 1.12; });
-  y += 8; huruf(pc, false); C.forEach(t => { if (y + pc < 200) x.fillText(t, kiri, y + pc * .57, lebar); y += pc * 1.14; });
+  y += 8; huruf(pc, false); C.forEach(t => { if (y + pc < 200 - g) x.fillText(t, kiri, y + pc * .57, lebar); y += pc * 1.14; });
   x.textAlign = 'center'; muat(b.kode, 32, 18, W - 24, true); x.fillText(b.kode, W / 2, H - 21, W - 16); x.textAlign = 'left';
 }
 /** Satu canvas per label. skala 3 untuk cetak browser, 1 = titik asli printer untuk file gambar. */
 function halamanLabel(barang, skala) {
+  const P = PRINTER[jenisPrinter], W = P.l * 8, H = P.t * 8;
   return barang.map(b => {
     const c = document.createElement('canvas'), x = c.getContext('2d');
-    c.width = LABEL.l * 8 * skala; c.height = LABEL.t * 8 * skala; x.scale(skala, skala);
-    x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); gambarLabel(x, b);
+    c.width = W * skala; c.height = H * skala; x.scale(skala, skala);
+    x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); if (P.aman) { x.translate(0, 7); gambarLabel(x, b, W, 14); } else gambarLabel(x, b, W);
     return c;
   });
+}
+/* ---------- CETAK BLUETOOTH ----------
+   Label dikirim langsung ke printer tanpa sistem cetak Android: TSPL untuk printer label (Xprinter), ESC/POS untuk printer struk (Blueprint).
+   Hanya di halaman GitHub Pages: di dalam halaman Google, akses Bluetooth ditutup. */
+const HP = /Android|iPhone|iPad/i.test(navigator.userAgent);
+const BISA_BT = !!API_URL && /Android/i.test(navigator.userAgent) && ('serial' in navigator || 'bluetooth' in navigator);
+const ESC_MULAI = new Uint8Array([27, 64]);
+/** ESC/POS GS v 0, per 24 baris supaya memori printer struk yang kecil tidak penuh. Baris putih dipakai untuk memajukan kertas dengan tepat. */
+function raster(bit, B) {
+  const out = [], H = bit.length / B;
+  for (let y = 0; y < H; y += 24) { const n = Math.min(24, H - y); out.push(new Uint8Array([29, 118, 48, 0, B, 0, n, 0]), bit.slice(y * B, (y + n) * B)); }
+  return out;
+}
+/** Lima kotak bernomor untuk mengecek apakah posisi bergeser dari label ke label. */
+function perintahTes() {
+  const W = 384, H = 240, B = 48, out = [ESC_MULAI];
+  for (let i = 1; i <= 5; i++) {
+    const c = document.createElement('canvas'), x = c.getContext('2d'); c.width = W; c.height = H;
+    x.fillStyle = '#fff'; x.fillRect(0, 0, W, H); x.strokeStyle = x.fillStyle = '#000'; x.lineWidth = 3; x.strokeRect(9, 9, W - 18, H - 18);
+    x.textAlign = 'center'; x.textBaseline = 'middle'; x.font = 'bold 110px Arial, sans-serif'; x.fillText(i, W / 2, H / 2 + 6);
+    const d = x.getImageData(0, 0, W, H).data, bit = new Uint8Array(B * H);
+    for (let k = 0; k < W * H; k++) if (d[k * 4] < 128) bit[k >> 3] |= 128 >> (k & 7);
+    out.push(...raster(bit, B), ...raster(new Uint8Array(B * (jarakStiker - H)), B));
+  }
+  out.push(...raster(new Uint8Array(B * jarakStiker), B));
+  return out;
+}
+function perintahLabel(barang) {
+  const P = PRINTER[jenisPrinter], W = P.l * 8, H = P.t * 8, B = W / 8, teks = t => new TextEncoder().encode(t);
+  const hitam = c => { // 1 = hitam
+    const d = c.getContext('2d').getImageData(0, 0, W, H).data, bit = new Uint8Array(B * H);
+    for (let i = 0; i < W * H; i++) if (d[i * 4] < 128) bit[i >> 3] |= 128 >> (i & 7);
+    return bit;
+  };
+  const gambar = halamanLabel(barang, 1).map(hitam);
+  if (P.bahasa === 'escpos') {
+    const kosong = n => new Uint8Array(B * n), out = [ESC_MULAI];
+    gambar.forEach(bit => out.push(...raster(bit, B), ...raster(kosong(jarakStiker - H), B)));
+    out.push(...raster(kosong(jarakStiker), B)); // maju satu label kosong: bisa disobek, dan cetakan berikutnya tetap pas
+    return out;
+  }
+  const out = [teks(`SIZE ${P.l} mm,${P.t} mm\r\nGAP 2 mm,0 mm\r\nDIRECTION 1\r\nREFERENCE 0,0\r\n`)];
+  gambar.forEach(bit => out.push(teks(`CLS\r\nBITMAP 0,0,${B},${H},0,`), bit.map(v => ~v & 255), teks('\r\nPRINT 1,1\r\n'))); // TSPL: 0 = hitam
+  return out;
+}
+async function kirimPotong(paket, tulis, besar) {
+  for (const p of paket) for (let i = 0; i < p.length; i += besar) await tulis(p.slice(i, i + besar));
+}
+/** Bluetooth biasa (SPP), sama seperti yang dipakai aplikasi printer Android. Perlu Chrome 138 ke atas. */
+const portIngat = {};
+async function cetakSerial(paket, ganti) {
+  // Chrome tidak memberi tahu nama printer, jadi izin yang tersimpan hanya dipakai kalau pasti milik jenis ini.
+  let port = portIngat[jenisPrinter];
+  if (port && ganti) { try { await port.forget(); } catch (e) {} port = null; }
+  if (!port && !ganti && simpan.get('port') === jenisPrinter) { const p = await navigator.serial.getPorts(); if (p.length === 1) port = p[0]; }
+  if (!port) port = await navigator.serial.requestPort();
+  portIngat[jenisPrinter] = port; simpan.set('port', jenisPrinter);
+  await port.open({ baudRate: 115200 });
+  try {
+    const w = port.writable.getWriter();
+    try { await kirimPotong(paket, p => w.write(p), 1024); } finally { w.releaseLock(); }
+    await new Promise(z => setTimeout(z, 1500)); // beri waktu data terakhir sampai sebelum sambungan ditutup
+  } finally { try { await port.close(); } catch (e) {} } // dilepas supaya HP lain juga bisa mencetak
+}
+/** Cadangan: Bluetooth hemat daya (BLE). */
+async function cetakBle(paket) {
+  const layanan = ['49535343-fe7d-4ae5-8fa9-9fafd205e455', '000018f0-0000-1000-8000-00805f9b34fb', '0000ff00-0000-1000-8000-00805f9b34fb', '0000ffe0-0000-1000-8000-00805f9b34fb', '0000fff0-0000-1000-8000-00805f9b34fb', 'e7810a71-73ae-499d-8c15-faa9aef0c3f2'];
+  const alat = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: layanan });
+  const gatt = await alat.gatt.connect();
+  try {
+    let ch = null;
+    for (const l of await gatt.getPrimaryServices()) { for (const k of await l.getCharacteristics()) if (!ch && (k.properties.write || k.properties.writeWithoutResponse)) ch = k; }
+    if (!ch) throw new Error('Alat ini bukan printer yang dikenali.');
+    await kirimPotong(paket, p => ch.properties.write ? ch.writeValueWithResponse(p) : ch.writeValueWithoutResponse(p).then(() => new Promise(z => setTimeout(z, 15))), 180);
+    await new Promise(z => setTimeout(z, 1000));
+  } finally { gatt.disconnect(); }
+}
+function pesanBt(e) {
+  const kode = e && e.name ? ` (${e.name})` : '';
+  if (e.name === 'NotFoundError') return 'Belum ada printer yang dipilih. Kalau printernya tidak muncul di daftar, pasangkan dulu di Setelan > Bluetooth HP, lalu coba lagi.' + kode;
+  if (e.name === 'NotAllowedError' || e.name === 'SecurityError') return 'Izin Bluetooth ditolak. Izinkan "Perangkat di sekitar" untuk Chrome di Setelan > Aplikasi HP.' + kode;
+  if (e.name === 'NetworkError' || e.name === 'InvalidStateError') return 'Tidak tersambung ke printer. Pastikan printer menyala dan dekat, tutup aplikasi printer lain, lalu coba lagi.' + kode;
+  return (e.message || 'Gagal mencetak.') + kode;
 }
 async function panelCetak(el, barang, selesai) {
   if (!qrcode) {
@@ -497,9 +587,19 @@ async function panelCetak(el, barang, selesai) {
     try { await pustaka(); } catch (e) { if (el.isConnected) info(el, e.message); return; }
     if (!el.isConnected) return;
   }
-  el.innerHTML = `<div id="label"></div><p class="redup" style="margin:0">Stiker 50 × 30 mm</p>
-    <div class="jarak" style="margin-top:12px"><button class="utama" id="cet">Cetak ${barang.length} label</button><button id="png">Simpan gambar untuk aplikasi printer</button></div><div id="kc" style="margin-top:12px"></div>`;
-  $('#label', el).replaceChildren(...halamanLabel(barang.slice(0, 6), 1));
+  el.innerHTML = `<div id="label"></div><label for="pr" style="margin-top:4px">Printer</label><select id="pr">${Object.entries(PRINTER).map(([k, v]) => `<option value="${k}" ${k === jenisPrinter ? 'selected' : ''}>${v.nama}</option>`).join('')}</select><p class="redup" id="krt" style="margin:6px 0 0"></p>
+    <div class="jarak" style="margin-top:12px">${BISA_BT ? `<button class="utama" id="bt">Cetak ${barang.length} label lewat Bluetooth</button>` : ''}
+    <button class="${HP ? '' : 'utama'}" id="cet">${HP ? 'Cetak lewat sistem HP' : `Cetak ${barang.length} label`}</button><button id="png">${HP ? 'Kirim gambar ke aplikasi printer' : 'Simpan gambar label'}</button></div><div id="kc" style="margin-top:12px"></div>
+    ${BISA_BT ? `<div class="dua">${'serial' in navigator ? '<button id="gt">Ganti printer</button>' : ''}${'bluetooth' in navigator && 'serial' in navigator ? '<button id="ble">Cara lain (BLE)</button>' : ''}</div>
+    <details id="atur" class="kartu" style="margin-top:12px"><summary style="font-weight:600;min-height:32px;cursor:pointer">Atur posisi stiker</summary><div class="jarak" style="margin-top:10px">
+      <p>1. Kalau <b>semua</b> kotak terlalu ke atas di stikernya, majukan kertas sedikit demi sedikit.</p><button id="maju">Majukan kertas 1 mm</button>
+      <p>2. Cetak tes. Kotak 1 sampai 5 harus sama posisinya.</p><button id="tes">Cetak tes 5 stiker</button>
+      <p>3. Kalau posisinya berubah dari kotak 1 ke 5, tekan yang sesuai, lalu tes lagi.</p>
+      <div class="dua"><button id="turun">Makin turun</button><button id="naik">Makin naik</button></div>
+      <p class="redup">Jarak label sekarang: <b id="jrk"></b></p></div></details>` : ''}`;
+  const contoh = () => { $('#label', el).replaceChildren(...halamanLabel(barang.slice(0, 6), 1)); $('#krt', el).textContent = 'Kertas: ' + PRINTER[jenisPrinter].kertas; if ($('#atur', el)) { $('#atur', el).hidden = PRINTER[jenisPrinter].bahasa !== 'escpos'; $('#jrk', el).textContent = (jarakStiker / 8).toLocaleString('id-ID') + ' mm'; } };
+  contoh();
+  $('#pr', el).onchange = e => { jenisPrinter = e.target.value; simpan.set('printer', jenisPrinter); info($('#kc', el), ''); contoh(); };
   const tanya = () => {
     const d = $('#dlg');
     d.innerHTML = `<h2>Label keluar dengan benar?</h2><p>Kalau ada yang gagal, pilih "Belum" dan label tetap ada di antrean.</p><div class="dua"><button id="blm">Belum</button><button class="utama" id="sdh">Sudah</button></div>`;
@@ -511,27 +611,42 @@ async function panelCetak(el, barang, selesai) {
       catch (err) { if (el.isConnected) info($('#kc', el), err.message); }
     };
   };
+  const kirimBt = p => 'serial' in navigator ? cetakSerial(p) : cetakBle(p);
+  const cetakBt = (btn, jalan, isiKhusus) => sibuk(btn, 'Mengirim ke printer…', async () => {
+    info($('#kc', el), '');
+    try { await jalan(isiKhusus ? isiKhusus() : perintahLabel(barang)); if (el.isConnected && !isiKhusus) tanya(); }
+    catch (e) { if (el.isConnected) { bunyi(false); info($('#kc', el), pesanBt(e)); } }
+  });
+  if ($('#bt', el)) $('#bt', el).onclick = e => cetakBt(e.target, kirimBt);
+  if ($('#atur', el)) {
+    $('#maju', el).onclick = e => cetakBt(e.target, kirimBt, () => [ESC_MULAI, ...raster(new Uint8Array(48 * 8), 48)]);
+    $('#tes', el).onclick = e => cetakBt(e.target, kirimBt, perintahTes);
+    // Kotak makin turun berarti kertas maju terlalu jauh, jadi jaraknya dikurangi; makin naik sebaliknya.
+    const ubah = n => { jarakStiker = Math.min(320, Math.max(240, jarakStiker + n)); simpan.set('jarakStiker', jarakStiker); contoh(); };
+    $('#turun', el).onclick = () => ubah(-2); $('#naik', el).onclick = () => ubah(2);
+  }
+  if ($('#gt', el)) $('#gt', el).onclick = e => cetakBt(e.target, p => cetakSerial(p, true));
+  if ($('#ble', el)) $('#ble', el).onclick = e => cetakBt(e.target, cetakBle);
   $('#cet', el).onclick = () => {
     const w = window.open('', '_blank');
     if (!w) return info($('#kc', el), 'Browser memblokir jendela cetak. Izinkan pop-up untuk halaman ini, lalu coba lagi.');
-    const { l, t } = LABEL;
-    w.document.write(`<!DOCTYPE html><html><head><title>Label ${esc(barang[0].kode)}</title><style>@page{size:${l}mm ${t}mm;margin:0}body{margin:0}img{display:block;width:${l}mm;height:${t}mm;break-after:page;break-inside:avoid}img:last-child{break-after:auto}</style></head><body>${halamanLabel(barang, 3).map(c => `<img src="${c.toDataURL()}">`).join('')}</body></html>`);
+    const { l, t, hal, aman } = PRINTER[jenisPrinter]; if (aman) hal[1] = jarakStiker / 8;
+    w.document.write(`<!DOCTYPE html><html><head><title>Label ${esc(barang[0].kode)}</title><style>@page{size:${hal[0]}mm ${hal[1]}mm;margin:0}body{margin:0}img{display:block;margin:0 auto;width:${l}mm;height:${t}mm;break-after:page;break-inside:avoid}img:last-child{break-after:auto}</style></head><body>${halamanLabel(barang, 3).map(c => `<img src="${c.toDataURL()}">`).join('')}</body></html>`);
     w.document.close();
     Promise.all([...w.document.images].map(i => i.decode().catch(() => {}))).then(() => { w.focus(); w.print(); });
     tanya();
   };
-  $('#png', el).onclick = async () => {
-    // Label satuan disambung memanjang (maks. 30 per file) supaya sekali kirim ke aplikasi printer.
-    const hal = halamanLabel(barang, 1), c = [];
-    for (let i = 0; i < hal.length; i += 30) {
-      const p = hal.slice(i, i + 30), g = document.createElement('canvas'), h = p[0].height; g.width = p[0].width; g.height = h * p.length;
-      p.forEach((q, j) => g.getContext('2d').drawImage(q, 0, j * h)); c.push(g);
-    }
-    const files = await Promise.all(c.map((g, i) => new Promise(r => g.toBlob(b => r(new File([b], `label-${barang[0].kode}-${i + 1}.png`, { type: 'image/png' }))))));
+  // Satu gambar per label. Android membatasi 10 file sekali kirim, jadi sisanya dikirim dengan ketukan berikutnya.
+  let mulai = 0;
+  $('#png', el).onclick = async e => {
+    const btn = e.target, bagian = barang.slice(mulai, mulai + 10);
+    const files = await Promise.all(halamanLabel(bagian, 2).map((c, i) => new Promise(r => c.toBlob(b => r(new File([b], `label-${bagian[i].kode}.png`, { type: 'image/png' }))))));
     let dibagi = false;
-    try { if (navigator.canShare && navigator.canShare({ files })) { await navigator.share({ files }); dibagi = true; } } catch (e) { if (e.name === 'AbortError') return; }
+    try { if (HP && navigator.canShare && navigator.canShare({ files })) { await navigator.share({ files }); dibagi = true; } } catch (x) { if (x.name === 'AbortError') return; }
     if (!dibagi) files.forEach(f => { const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = f.name; document.body.append(a); a.click(); a.remove(); });
-    tanya();
+    mulai += bagian.length;
+    if (mulai < barang.length) { btn.textContent = `Kirim label ${mulai + 1} sampai ${Math.min(mulai + 10, barang.length)}`; return; }
+    mulai = 0; btn.textContent = 'Kirim ulang gambar'; tanya();
   };
 }
 async function tabCetak() {
