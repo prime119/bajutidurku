@@ -592,7 +592,9 @@ async function panelCetak(el, barang, selesai) {
     <button class="${HP ? '' : 'utama'}" id="cet">${HP ? 'Cetak lewat sistem HP' : `Cetak ${barang.length} label`}</button><button id="png">${HP ? 'Kirim gambar ke aplikasi printer' : 'Simpan gambar label'}</button></div><div id="kc" style="margin-top:12px"></div>
     ${BISA_BT ? `<div class="dua">${'serial' in navigator ? '<button id="gt">Ganti printer</button>' : ''}${'bluetooth' in navigator && 'serial' in navigator ? '<button id="ble">Cara lain (BLE)</button>' : ''}</div>
     <details id="atur" class="kartu" style="margin-top:12px"><summary style="font-weight:600;min-height:32px;cursor:pointer">Atur posisi stiker</summary><div class="jarak" style="margin-top:10px">
-      <p>1. Kalau <b>semua</b> kotak terlalu ke atas di stikernya, majukan kertas sedikit demi sedikit.</p><button id="maju">Majukan kertas 1 mm</button>
+      <p>1. Kalau <b>semua</b> cetakan terlalu ke bawah atau ke atas, pilih berapa mm, lalu tekan arahnya sekali.</p>
+      <label for="mm" style="margin:0">Geser sebanyak</label><select id="mm">${[1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 15].map(n => `<option value="${n}" ${n === 4 ? 'selected' : ''}>${n} mm</option>`).join('')}</select>
+      <div class="dua"><button id="atas">Naikkan cetakan</button><button id="bawah">Turunkan cetakan</button></div>
       <p>2. Cetak tes. Kotak 1 sampai 5 harus sama posisinya.</p><button id="tes">Cetak tes 5 stiker</button>
       <p>3. Kalau posisinya berubah dari kotak 1 ke 5, tekan yang sesuai, lalu tes lagi.</p>
       <div class="dua"><button id="turun">Makin turun</button><button id="naik">Makin naik</button></div>
@@ -619,7 +621,9 @@ async function panelCetak(el, barang, selesai) {
   });
   if ($('#bt', el)) $('#bt', el).onclick = e => cetakBt(e.target, kirimBt);
   if ($('#atur', el)) {
-    $('#maju', el).onclick = e => cetakBt(e.target, kirimBt, () => [ESC_MULAI, ...raster(new Uint8Array(48 * 8), 48)]);
+    // Kertas hanya bisa maju. Menaikkan cetakan n mm = maju satu label penuh dikurangi n mm.
+    const geser = (e, naik) => cetakBt(e.target, kirimBt, () => { const n = $('#mm', el).value * 8; return [ESC_MULAI, ...raster(new Uint8Array(48 * (naik ? jarakStiker - n : n)), 48)]; });
+    $('#atas', el).onclick = e => geser(e, true); $('#bawah', el).onclick = e => geser(e, false);
     $('#tes', el).onclick = e => cetakBt(e.target, kirimBt, perintahTes);
     // Kotak makin turun berarti kertas maju terlalu jauh, jadi jaraknya dikurangi; makin naik sebaliknya.
     const ubah = n => { jarakStiker = Math.min(320, Math.max(240, jarakStiker + n)); simpan.set('jarakStiker', jarakStiker); contoh(); };
