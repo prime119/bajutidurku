@@ -172,8 +172,8 @@ const Antrean = {
   milik(...st) { return this.isi.filter(x => app && x.nama === app.nama && st.includes(x.status)); },
   belum() { return this.milik('tunggu', 'kirim').length; },
   ada(jenis, kode, rak) { return this.isi.some(x => x.jenis === jenis && inti(x.kode) === inti(kode) && x.status !== 'gagal' && (!rak || x.rak === rak)); },
-  lupa(jenis, kode) { this.isi = this.isi.filter(x => !(x.jenis === jenis && inti(x.kode) === inti(kode))); this.catat(); },
-  tambah(x) { this.isi.push({ id: idAcak(), nama: app.nama, status: 'tunggu', coba: 0, ...x }); this.catat(); this.kerja(); },
+  lupa(jenis, kode) { this.isi = this.isi.filter(x => !(x.jenis === jenis && inti(x.kode) === inti(kode) && x.status === 'beres')); this.catat(); },
+  tambah(x) { Stok.terapkan(x); this.isi.push({ id: idAcak(), nama: app.nama, status: 'tunggu', coba: 0, ...x }); this.catat(); this.kerja(); },
   async kerja() {
     if (this.jalan) return; this.jalan = true;
     let x;
@@ -184,14 +184,14 @@ const Antrean = {
         if (x.jenis === 'rak') {
           const h = await api('pindahRakBanyak', { kode: paket.map(y => y.kode), rak: x.rak });
           paket.forEach((y, i) => { y.status = h[i].ok ? 'beres' : 'gagal'; y.pesan = h[i].pesan; });
-        } else { await api('jual', { ...x.data, idReq: x.id }); x.status = 'beres'; }
+        } else { await api({ jual: 'jual', retur: 'retur', pindah: 'pindahRak' }[x.jenis], { ...x.data, idReq: x.id }); x.status = 'beres'; if (x.jenis === 'retur') Stok.muat(); }
       } catch (e) {
         const ulang = !token || ((e.jaringan || /sedang sibuk/.test(e.message)) && x.coba < 4);
         paket.forEach(y => { y.coba++; y.status = ulang ? 'tunggu' : 'gagal'; y.pesan = e.message; });
         if (ulang && token) { this.gambar(); await new Promise(z => setTimeout(z, 1500 * x.coba)); }
       }
       this.catat();
-      if (paket.some(y => y.status === 'gagal')) { bunyi(false); this.lihat(); }
+      if (paket.some(y => y.status === 'gagal')) { bunyi(false); this.lihat(); Stok.muat(); }
     }
     this.jalan = false;
   },
@@ -205,13 +205,51 @@ const Antrean = {
   },
   lihat() {
     const d = $('#dlg'), g = this.milik('gagal'); if (d.open || !g.length) return;
-    d.innerHTML = `<h2>Gagal disimpan</h2><p>Barang ini <b>belum tercatat</b>:</p><ul class="daftar" style="max-height:45vh;overflow:auto">${g.map(x => `<li class="baris"><span><b>${esc(x.kode)}</b> ${x.jenis === 'jual' ? 'terjual' : 'ke rak ' + esc(x.rak)}<small>${esc(x.pesan)}</small></span></li>`).join('')}</ul><div class="jarak"><button class="utama" id="ulangi">Coba simpan lagi</button><button class="hapus" id="buang">Buang dari daftar</button><button id="nanti">Tutup</button></div>`;
+    d.innerHTML = `<h2>Gagal disimpan</h2><p>Barang ini <b>belum tercatat</b>:</p><ul class="daftar" style="max-height:45vh;overflow:auto">${g.map(x => `<li class="baris"><span><b>${esc(x.kode)}</b> ${{ jual: 'terjual', retur: 'retur' }[x.jenis] || 'ke rak ' + esc(x.rak)}<small>${esc(x.pesan)}</small></span></li>`).join('')}</ul><div class="jarak"><button class="utama" id="ulangi">Coba simpan lagi</button><button class="hapus" id="buang">Buang dari daftar</button><button id="nanti">Tutup</button></div>`;
     d.showModal();
     $('#nanti').onclick = () => d.close();
     $('#ulangi').onclick = () => { d.close(); g.forEach(x => { x.status = 'tunggu'; x.coba = 0; }); this.catat(); this.kerja(); };
     $('#buang').onclick = () => { d.close(); this.isi = this.isi.filter(x => !g.includes(x)); this.catat(); };
   }
 };
+/* ---------- SALINAN STOK DI HP ----------
+   Daftar barang tersedia disimpan sementara di memori halaman supaya hasil scan langsung tampil. Hanya untuk Admin, atau
+   semua petugas kalau pemilik mengizinkan di sheet Pengaturan. Data tetap dicocokkan ke Google, dan penjualan tetap diperiksa server. */
+const Stok = {
+  peta: new Map(), kapan: 0, sibuk: false,
+  async muat() {
+    if (!app || !app.cepat || this.sibuk) return; this.sibuk = true;
+    const nama = app.nama;
+    try {
+      const h = await api('salinan'); if (!app || app.nama !== nama) return;
+      this.peta = new Map(h.barang.map(([kode, j, ukuran, warna, rak, harga, bal]) => [inti(kode), { kode, jenis: h.jenis[j], ukuran, warna, rak, harga, bal, status: 'Tersedia' }]));
+      this.kapan = Date.now(); Antrean.milik('tunggu', 'kirim').forEach(x => this.terapkan(x));
+    } catch (e) {} finally { this.sibuk = false; }
+  },
+  terapkan(x) {
+    const k = inti(x.kode), b = this.peta.get(k); if (!b) return;
+    if (x.jenis === 'jual') this.peta.delete(k); else if (x.rak !== undefined) this.peta.set(k, { ...b, rak: x.rak });
+  },
+  kosong() { this.peta = new Map(); this.kapan = 0; }
+};
+setInterval(() => { if (app && token && !document.hidden && Date.now() - Stok.kapan > 90000) Stok.muat(); }, 15000);
+/** Data barang: dari salinan di HP kalau ada (langsung), kalau tidak dari Google. */
+async function ambil(kode) {
+  const b = Stok.peta.get(inti(kode)); // salinan lebih dari 10 menit tidak dipercaya
+  return b && Date.now() - Stok.kapan < 600000 ? { ...b, lokal: true } : api('cek', { kode, tanpaFoto: true });
+}
+/** Setelah tampil dari salinan, dicocokkan ke Google; layar diperbarui hanya kalau datanya berbeda dan barang itu masih dibuka. */
+async function cocokkan(b, gambarUlang) {
+  if (!b.lokal) return;
+  const masih = () => { const e = document.querySelector('[data-foto]'); return e && inti(e.dataset.foto) === inti(b.kode) && !$('#dlg').open; };
+  try {
+    const n = await api('cek', { kode: b.kode, tanpaFoto: true });
+    if (n.status !== 'Tersedia') Stok.peta.delete(inti(n.kode));
+    if (!masih()) return;
+    if (['kode', 'status', 'harga', 'rak', 'jenis', 'warna'].some(k => String(n[k]) !== String(b[k]))) { bunyi(false); gambarUlang({ ...n, sudahFoto: b.sudahFoto }); }
+    else if ($('#msk')) $('#msk').textContent = `Masuk ${n.tglMasuk} oleh ${n.petugasMasuk}.`;
+  } catch (e) { /* tetap memakai salinan; server memeriksa lagi saat disimpan */ }
+}
 addEventListener('beforeunload', e => { if (app && Antrean.belum()) { e.preventDefault(); e.returnValue = ''; } });
 
 /* ---------- MASUK APLIKASI ---------- */
@@ -249,6 +287,7 @@ function mulai(a) {
   $('#kepala').hidden = $('#nav').hidden = false;
   buka(menu[0]);
   Antrean.muat();
+  Stok.kosong(); Stok.muat();
   pustaka().catch(() => {}); // disiapkan di belakang layar; dicoba lagi saat dibutuhkan
 }
 function buka(t) {
@@ -256,7 +295,7 @@ function buka(t) {
   $('#nav').querySelectorAll('button').forEach(b => b.dataset.t === t ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
   isi.innerHTML = ''; scrollTo(0, 0); TAB[t].buka();
 }
-$('#keluar').onclick = () => { if (Antrean.belum()) return alert('Masih menyimpan ' + Antrean.belum() + ' barang. Tunggu sampai selesai, lalu keluar.'); $('#antre').hidden = true; token = null; simpan.set('token', null); layarMasuk(); };
+$('#keluar').onclick = () => { if (Antrean.belum()) return alert('Masih menyimpan ' + Antrean.belum() + ' barang. Tunggu sampai selesai, lalu keluar.'); $('#antre').hidden = true; Stok.kosong(); token = null; simpan.set('token', null); layarMasuk(); };
 
 /* ---------- SCAN QR ---------- */
 // Google tidak mengizinkan kamera langsung di dalam halaman Apps Script, jadi scan memakai aplikasi kamera HP.
@@ -698,24 +737,25 @@ function rakPindah(pesan) {
   el.innerHTML = '<p>Scan barang untuk melihat raknya sekarang.</p><div id="hasil"></div><div id="scan"></div>';
   if (pesan) info($('#hasil'), pesan, true);
   panelScan($('#scan'), async kode => {
-    const g = giliran, b = await api('cek', { kode, tanpaFoto: true }); if (g !== giliran) return;
-    if (b.status !== 'Tersedia') throw new Error(`${b.kode} berstatus ${b.status}, jadi tidak ada di rak.`);
-    bunyi(true); scrollTo(0, 0);
-    el.innerHTML = `<div class="kartu"><span class="redup">Rak sekarang</span><div class="harga">${esc(b.rak || 'Belum ditaruh')}</div><b>${esc(b.jenis)} ${esc(b.ukuran)}</b><div>${esc([b.kode, b.warna].filter(Boolean).join(' · '))}</div></div>
+    const g = giliran, b = await ambil(kode); if (g !== giliran) return;
+    const tampil = b => {
+      if (b.status !== 'Tersedia') { rakPindah(); info($('#hasil'), `${b.kode} berstatus ${b.status}, jadi tidak ada di rak.`); return; }
+      el.innerHTML = `<div class="kartu"><span class="redup">Rak sekarang</span><div class="harga">${esc(b.rak || 'Belum ditaruh')}</div><b>${esc(b.jenis)} ${esc(b.ukuran)}</b><div>${esc([b.kode, b.warna].filter(Boolean).join(' · '))}</div></div>
       <label for="tuju">Pindah ke rak</label><select id="tuju"></select><div id="ket" style="margin-top:12px"></div>
       <div class="jarak"><button class="utama" id="pindah">Pindahkan</button><button id="batal">Batal, scan barang lain</button></div><div style="margin-top:14px">${fotoB(b)}</div>`;
-    let tuju = '';
-    dariSheet(() => pilihan('#tuju', app.rak.filter(v => v !== b.rak).map(v => ({ v })), 'Pilih rak tujuan', tuju));
-    $('#tuju').onchange = e => { tuju = e.target.value; info($('#ket'), ''); };
-    $('#batal').onclick = () => rakPindah();
-    $('#pindah').onclick = e => {
-      if (!tuju) return info($('#ket'), 'Pilih rak tujuan dulu.');
-      const ke = tuju;
-      sibuk(e.target, 'Memindahkan…', async () => {
-        try { await api('pindahRak', { kode: b.kode, rak: ke }); if (g === giliran) { bunyi(true); rakPindah(`${b.kode} pindah dari ${b.rak || 'belum ditaruh'} ke rak ${ke}.`); } }
-        catch (err) { if (g === giliran && $('#ket')) { bunyi(false); info($('#ket'), err.message); } }
-      });
+      let tuju = '';
+      dariSheet(() => pilihan('#tuju', app.rak.filter(v => v !== b.rak).map(v => ({ v })), 'Pilih rak tujuan', tuju));
+      $('#tuju').onchange = e => { tuju = e.target.value; info($('#ket'), ''); };
+      $('#batal').onclick = () => rakPindah();
+      $('#pindah').onclick = () => {
+        if (!tuju) return info($('#ket'), 'Pilih rak tujuan dulu.');
+        Antrean.tambah({ jenis: 'pindah', kode: b.kode, rak: tuju, data: { kode: b.kode, rak: tuju } });
+        Scan.akhir = inti(b.kode); Scan.kapan = Date.now() + 2000;
+        bunyi(true); rakPindah(`${b.kode} pindah dari ${b.rak || 'belum ditaruh'} ke rak ${tuju}.`);
+      };
     };
+    if (b.status !== 'Tersedia') throw new Error(`${b.kode} berstatus ${b.status}, jadi tidak ada di rak.`);
+    bunyi(true); scrollTo(0, 0); tampil(b); cocokkan(b, tampil);
   });
 }
 
@@ -738,8 +778,8 @@ function tabJual(pesanan = '', pesan = '', lanjut = '') {
   const cegah = kode => { if (Antrean.ada('jual', kode)) throw new Error(kode + ' baru saja dicatat terjual.'); };
   const g = giliran;
   panelScan($('#scan'), async kode => {
-    cegah(kode); const b = await api('cek', { kode, tanpaFoto: true }); if (b.status === 'Tersedia') cegah(b.kode);
-    if (g === giliran) { bunyi(b.status === 'Tersedia'); layarJual(b, pesanan); }
+    cegah(kode); const b = await ambil(kode); if (b.status === 'Tersedia') cegah(b.kode);
+    if (g === giliran) { bunyi(b.status === 'Tersedia'); layarJual(b, pesanan); cocokkan(b, n => layarJual(n, $('#psn') ? $('#psn').value : pesanan)); }
   });
 }
 function layarJual(b, pesanan) {
@@ -768,10 +808,23 @@ function tanyaDulu(judul, teks, ya, kerja, alasan) {
   d.showModal(); $('#tdk').onclick = () => d.close();
   $('#iya').onclick = () => { const a = alasan ? $('#als').value.trim() : ''; if (alasan && !a) return $('#als').focus(); d.close(); kerja(a); };
 }
+/* Retur sekaligus memilih rak, jadi tidak perlu scan dua kali. Disimpan di belakang layar. */
 function retur(b, btn) {
-  tanyaDulu('Retur ' + b.kode + '?', 'Barang kembali menjadi stok dan perlu ditaruh ke rak lagi.', 'Ya, retur', () => sibuk(btn, 'Memproses…', async () => {
-    try { await api('retur', { kode: b.kode }); Antrean.lupa('jual', b.kode); Antrean.lupa('rak', b.kode); info($('#ket'), b.kode + ' kembali ke stok.', true); btn.hidden = true; } catch (e) { if ($('#ket')) info($('#ket'), e.message); }
-  }));
+  if (Antrean.milik('tunggu', 'kirim').some(x => x.jenis === 'retur' && inti(x.kode) === inti(b.kode))) return info($('#ket'), 'Retur barang ini sedang disimpan.', true);
+  const d = $('#dlg');
+  d.innerHTML = `<h2>Retur ${esc(b.kode)}?</h2><p>${esc(b.jenis)} ${esc(b.ukuran)} kembali menjadi stok.</p><label for="rkr">Taruh di rak</label><select id="rkr"></select>
+    <div class="dua" style="margin-top:16px"><button id="tdk">Batal</button><button class="utama" id="iya">Simpan retur</button></div>`;
+  let pilih = '';
+  const isiRak = () => pilihan('#rkr', app.rak.map(v => ({ v })), 'Nanti saja', pilih);
+  dariSheet(isiRak); $('#rkr').onchange = e => pilih = e.target.value;
+  d.showModal(); $('#tdk').onclick = () => d.close();
+  $('#iya').onclick = () => {
+    d.close();
+    Antrean.lupa('jual', b.kode); Antrean.lupa('rak', b.kode); Antrean.lupa('retur', b.kode);
+    Antrean.tambah({ jenis: 'retur', kode: b.kode, rak: pilih, data: { kode: b.kode, rak: pilih } });
+    bunyi(true); btn.hidden = true;
+    info($('#ket'), b.kode + ' diretur' + (pilih ? ' dan dicatat di rak ' + pilih + '.' : '. Raknya belum dipilih, taruh lewat menu Rak.'), true);
+  };
 }
 
 /* ---------- STOK ---------- */
@@ -800,7 +853,7 @@ async function tabStok() {
 /* Cek barang: hanya melihat harga, foto, dan data. Tidak mengubah stok. */
 function tabCek() {
   isi.innerHTML = '<h2>Cek barang</h2><p class="redup">Scan untuk melihat harga dan foto. Stok tidak berubah.</p><div id="scan"></div>';
-  panelScan($('#scan'), async kode => { const g = giliran, b = await api('cek', { kode, tanpaFoto: true }); if (g === giliran) { bunyi(true); tampilDetail(b, 'Cek'); } });
+  panelScan($('#scan'), async kode => { const g = giliran, b = await ambil(kode); if (g === giliran) { bunyi(true); tampilDetail(b, 'Cek'); cocokkan(b, n => tampilDetail(n, 'Cek')); } });
 }
 async function detail(kode) {
   const g = ++giliran; isi.innerHTML = '<p>Memuat…</p>'; scrollTo(0, 0);
@@ -811,7 +864,7 @@ function tampilDetail(b, asal) {
   scrollTo(0, 0);
   const gudang = boleh(app.peran, ['Gudang']), jual = boleh(app.peran, ['Penjualan']);
   isi.innerHTML = `<h2>${esc(b.jenis)}</h2>${fotoB(b)}<div class="kartu"><div class="harga">${b.status === 'Terjual' ? rp(b.hargaJual) : b.harga ? rp(b.harga) : 'Harga belum diisi'}</div><p><b>${esc(b.status)}</b></p>${rinci(b)}</div>
-    <p class="redup" style="margin-top:10px">Masuk ${esc(b.tglMasuk)} oleh ${esc(b.petugasMasuk)}.${b.status === 'Terjual' ? ` Terjual ${esc(b.tglJual)} oleh ${esc(b.petugasJual)}${b.pesanan ? ', pesanan ' + esc(b.pesanan) : ''}.` : b.status === 'Tersedia' ? '' : ' Sudah dikeluarkan dari stok.'}</p>
+    <p class="redup" style="margin-top:10px"><span id="msk">${b.tglMasuk ? `Masuk ${esc(b.tglMasuk)} oleh ${esc(b.petugasMasuk)}.` : ''}</span>${b.status === 'Terjual' ? ` Terjual ${esc(b.tglJual)} oleh ${esc(b.petugasJual)}${b.pesanan ? ', pesanan ' + esc(b.pesanan) : ''}.` : b.status === 'Tersedia' ? '' : ' Sudah dikeluarkan dari stok.'}</p>
     <div id="cetak"></div><div class="jarak">${gudang && b.status === 'Tersedia' ? '<button id="cu">Cetak ulang label</button><button id="uu">Ubah ukuran</button>' : ''}${jual && b.status === 'Terjual' ? '<button class="hapus" id="retur">Retur: kembalikan ke stok</button>' : ''}${app.peran === 'Admin' && b.status === 'Tersedia' ? '<button class="hapus" id="kel">Keluarkan dari stok</button>' : ''}<button id="kmb">${asal === 'Cek' ? 'Cek barang lain' : 'Kembali ke daftar stok'}</button></div><div id="ket" style="margin-top:12px"></div>`;
   $('#kmb').onclick = () => buka(asal);
   if ($('#uu')) $('#uu').onclick = () => {
@@ -822,7 +875,7 @@ function tampilDetail(b, asal) {
     $('#iya').onclick = () => {
       const u = $('#ukb').value; if (!u) return $('#ukb').focus();
       d.close(); sibuk($('#uu'), 'Menyimpan…', async () => {
-        try { const n = await api('ubahUkuran', { kode: b.kode, ukuran: u }); if ($('#uu')) { tampilDetail({ ...n, sudahFoto: b.sudahFoto }, asal); info($('#ket'), 'Ukuran diubah menjadi ' + u + '. Tempel label baru dari menu Cetak.', true); } }
+        try { const n = await api('ubahUkuran', { kode: b.kode, ukuran: u }); if (Stok.peta.has(inti(n.kode))) Stok.peta.set(inti(n.kode), n); if ($('#uu')) { tampilDetail({ ...n, sudahFoto: b.sudahFoto }, asal); info($('#ket'), 'Ukuran diubah menjadi ' + u + '. Tempel label baru dari menu Cetak.', true); } }
         catch (err) { if ($('#ket')) info($('#ket'), err.message); }
       });
     };
@@ -830,7 +883,7 @@ function tampilDetail(b, asal) {
   if ($('#cu')) $('#cu').onclick = e => { e.target.hidden = true; panelCetak($('#cetak'), [b], () => {}); };
   if ($('#retur')) $('#retur').onclick = e => retur(b, e.target);
   if ($('#kel')) $('#kel').onclick = e => tanyaDulu('Keluarkan ' + b.kode + '?', 'Barang tidak lagi dihitung sebagai stok. Catatannya tetap tersimpan.', 'Keluarkan', a => sibuk(e.target, 'Memproses…', async () => {
-    try { await api('keluarkan', { kode: b.kode, alasan: a }); info($('#ket'), b.kode + ' dikeluarkan dari stok.', true); e.target.hidden = true; } catch (err) { if ($('#ket')) info($('#ket'), err.message); }
+    try { await api('keluarkan', { kode: b.kode, alasan: a }); Stok.peta.delete(inti(b.kode)); info($('#ket'), b.kode + ' dikeluarkan dari stok.', true); e.target.hidden = true; } catch (err) { if ($('#ket')) info($('#ket'), err.message); }
   }), true);
 }
 
